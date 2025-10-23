@@ -22,14 +22,63 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import Svg, { G, Path, Circle } from 'react-native-svg';
 
+import type { User } from '@supabase/supabase-js';
+
 import { roles, seedUsers } from '@/data/mockData';
 import { signInWithEmail, signUpWithEmail } from '@/services/authService';
 import { useAuthActions } from '@/store/useAppStore';
-import { Role } from '@/types';
+import { Role, UserProfile } from '@/types';
+
+const isRole = (value: unknown): value is Role =>
+  value === 'student' || value === 'teacher' || value === 'admin';
+
+const mapSupabaseUserToProfile = (
+  user: User,
+  overrides: Partial<UserProfile> = {},
+): UserProfile => {
+  const metadata = user.user_metadata ?? {};
+  const metadataName =
+    typeof metadata.name === 'string' && metadata.name.trim().length
+      ? metadata.name.trim()
+      : undefined;
+  const metadataRole = isRole(metadata.role) ? metadata.role : undefined;
+
+  const profile: UserProfile = {
+    id: user.id,
+    email: overrides.email ?? user.email ?? '',
+    name:
+      overrides.name ??
+      metadataName ??
+      (user.email ? user.email.split('@')[0] : 'New User'),
+    role: overrides.role ?? metadataRole ?? 'student',
+  };
+
+  const organization =
+    overrides.organization ??
+    (typeof metadata.organization === 'string' ? metadata.organization : undefined);
+  if (organization) {
+    profile.organization = organization;
+  }
+
+  const bio =
+    overrides.bio ?? (typeof metadata.bio === 'string' ? metadata.bio : undefined);
+  if (bio) {
+    profile.bio = bio;
+  }
+
+  const avatarUrl =
+    overrides.avatarUrl ??
+    (typeof metadata.avatarUrl === 'string' ? metadata.avatarUrl : undefined);
+  if (avatarUrl) {
+    profile.avatarUrl = avatarUrl;
+  }
+
+  return profile;
+};
 
 const AuthScreen = () => {
   const theme = useTheme();
-  const { login, register } = useAuthActions();
+  const { setCurrentUser } = useAuthActions();
   const { width } = useWindowDimensions();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
@@ -49,30 +98,43 @@ const AuthScreen = () => {
 
   const handleSubmit = async () => {
     setIsSubmitting(true);
+    setError('');
+    setFeedback({ message: '', visible: false });
     try {
       if (mode === 'login') {
-        const { user } = await signInWithEmail(email.trim(), password.trim());
-        const result = login(email.trim(), password.trim());
-        if (!result.success || !user) {
-          setError(result.message ?? 'Unable to sign in.');
+        const { user, session } = await signInWithEmail(email.trim(), password.trim());
+        const supabaseUser = user ?? session?.user ?? null;
+        if (!supabaseUser) {
+          setError('Unable to sign in. Please try again.');
+          return;
         }
+        setCurrentUser(
+          mapSupabaseUserToProfile(supabaseUser, {
+            email: email.trim(),
+          }),
+        );
       } else {
-        await signUpWithEmail(email.trim(), password.trim(), {
+        const { user, session } = await signUpWithEmail(email.trim(), password.trim(), {
           name: name.trim(),
           role,
           organization: organization.trim(),
         });
-        const result = register({
-          email: email.trim(),
-          name: name.trim(),
-          role,
-          organization: organization.trim(),
-          password: password.trim(),
-        });
-        if (!result.success) {
-          setError(result.message ?? 'Unable to register.');
-        } else {
+        const supabaseUser = user ?? session?.user ?? null;
+        if (supabaseUser) {
+          setCurrentUser(
+            mapSupabaseUserToProfile(supabaseUser, {
+              email: email.trim(),
+              name: name.trim(),
+              role,
+              organization: organization.trim() || undefined,
+            }),
+          );
           setFeedback({ message: 'Welcome! Your account was created.', visible: true });
+        } else {
+          setFeedback({
+            message: 'Check your inbox to confirm your registration.',
+            visible: true,
+          });
         }
       }
     } catch (err) {
@@ -271,10 +333,6 @@ const AuthScreen = () => {
                   ? "Don't have an account? Sign up"
                   : 'Already have an account? Sign in'}
               </Button>
-
-              <HelperText type="info" style={styles.helper}>
-                Try signing in with {seedUsers.map((user) => user.email).join(', ')}
-              </HelperText>
               {!!error && (
                 <HelperText type="error" visible>
                   {error}

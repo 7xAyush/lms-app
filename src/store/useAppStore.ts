@@ -5,11 +5,6 @@ import { seedCourses, seedProgress, seedUsers } from '@/data/mockData';
 import { Course, CourseDraft, Progress, QuizQuestion, Role, UserProfile } from '@/types';
 import { createId } from '@/utils/id';
 
-interface AuthResult {
-  success: boolean;
-  message?: string;
-}
-
 type ProgressMap = Record<string, Progress[]>;
 
 interface AppState {
@@ -17,8 +12,7 @@ interface AppState {
   users: UserProfile[];
   courses: Course[];
   progressMap: ProgressMap;
-  login: (email: string, password: string) => AuthResult;
-  register: (payload: Omit<UserProfile, 'id' | 'password'> & { password: string }) => AuthResult;
+  setCurrentUser: (profile: UserProfile) => void;
   logout: () => void;
   updateProfile: (updates: Partial<UserProfile>) => void;
   updateAvatar: (uri: string) => void;
@@ -62,49 +56,28 @@ const selectPersisted = (state: AppState): PersistedState => ({
 });
 
 export const useAppStore = create<AppState>()((set, get) => ({
-  currentUser: seedUsers[0],
+  currentUser: undefined,
   users: seedUsers,
   courses: seedCourses,
   progressMap: seedProgress,
 
-  login: (email: string, password: string) => {
-    const user = get().users.find((item) => item.email.toLowerCase() === email.toLowerCase());
-    if (!user) {
-      return {
-        success: false,
-        message: 'No account linked to that email. Please register.',
-      };
-    }
-    if (user.password && user.password !== password) {
-      return {
-        success: false,
-        message: 'Incorrect password.',
-      };
-    }
-    set({ currentUser: user });
-    return { success: true };
-  },
-
-  register: (payload) => {
-    const { email } = payload;
+  setCurrentUser: (profile) => {
     const users = get().users;
-    const existing = users.find((item) => item.email.toLowerCase() === email.toLowerCase());
-    if (existing) {
-      return { success: false, message: 'Email already has an account.' };
-    }
-
-    const { password, ...userDetails } = payload;
-    const newUser: UserProfile = {
-      ...userDetails,
-      id: createId('user'),
-      password,
-    };
+    const normalizedEmail = profile.email.toLowerCase();
+    const existingIndex = users.findIndex(
+      (item) => item.id === profile.id || item.email.toLowerCase() === normalizedEmail,
+    );
+    const mergedUser =
+      existingIndex >= 0 ? { ...users[existingIndex], ...profile } : { ...profile };
+    const nextUsers =
+      existingIndex >= 0
+        ? users.map((user, index) => (index === existingIndex ? mergedUser : user))
+        : [...users, mergedUser];
 
     set({
-      users: [...users, newUser],
-      currentUser: newUser,
+      currentUser: mergedUser,
+      users: nextUsers,
     });
-    return { success: true };
   },
 
   logout: () => set({ currentUser: undefined }),
@@ -319,8 +292,7 @@ export const useCurrentUser = () => useAppStore((state) => state.currentUser);
 export const useCourses = () => useAppStore((state) => state.courses);
 export const useProgressMap = () => useAppStore((state) => state.progressMap);
 export const useAuthActions = () => ({
-  login: useAppStore((state) => state.login),
-  register: useAppStore((state) => state.register),
+  setCurrentUser: useAppStore((state) => state.setCurrentUser),
   logout: useAppStore((state) => state.logout),
   updateProfile: useAppStore((state) => state.updateProfile),
 });
